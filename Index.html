@@ -1,0 +1,937 @@
+import { useState, useEffect, useCallback } from "react";
+
+// ─── Mock API Layer ───────────────────────────────────────────────────────────
+// Replace these with real fetch() calls to your backend endpoints.
+const API_BASE = "https://your-api.com"; // ← change this
+
+async function apiFetchBalance() {
+  // GET /wallet  →  { balance: 120, name: "Shivam", referralCode: "SHIV50" }
+  await delay(700);
+  return { balance: 120, name: "Shivam", referralCode: "SHIV50" };
+}
+
+async function apiFetchTransactions() {
+  // GET /transactions  →  [ { id, amount, type, reason, date } ]
+  await delay(800);
+  return [
+    { id: 1, amount: 50,  type: "credit", reason: "Referral bonus – Rahul joined", date: "2025-04-18" },
+    { id: 2, amount: 20,  type: "debit",  reason: "Used in Order #1042",          date: "2025-04-17" },
+    { id: 3, amount: 30,  type: "credit", reason: "Welcome bonus",                date: "2025-04-15" },
+    { id: 4, amount: 20,  type: "debit",  reason: "Used in Order #1038",          date: "2025-04-12" },
+    { id: 5, amount: 50,  type: "credit", reason: "Referral bonus – Priya joined",date: "2025-04-10" },
+    { id: 6, amount: 30,  type: "credit", reason: "Cashback – Order #1030",       date: "2025-04-06" },
+  ];
+}
+
+async function apiApplyWallet(orderTotal, walletToUse) {
+  // POST /apply-wallet  { orderTotal, walletToUse }  →  { success, finalAmount, walletUsed }
+  await delay(900);
+  if (orderTotal <= 0) throw new Error("Order total must be greater than 0");
+  const walletUsed = Math.min(walletToUse, 20, orderTotal);
+  return { success: true, finalAmount: orderTotal - walletUsed, walletUsed };
+}
+
+const delay = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// ─── Design Tokens ────────────────────────────────────────────────────────────
+const styles = `
+  @import url('https://fonts.googleapis.com/css2?family=Fraunces:ital,wght@0,300;0,600;0,700;1,400&family=DM+Sans:wght@300;400;500;600&display=swap');
+
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+  :root {
+    --green:       #2d6a4f;
+    --green-mid:   #40916c;
+    --green-light: #74c69d;
+    --green-pale:  #d8f3dc;
+    --green-bg:    #f0faf4;
+    --text-dark:   #1b2e25;
+    --text-mid:    #4a6358;
+    --text-light:  #8aada0;
+    --white:       #ffffff;
+    --card-shadow: 0 2px 16px rgba(45,106,79,0.10);
+    --card-shadow-hover: 0 6px 28px rgba(45,106,79,0.16);
+    --radius-lg:   20px;
+    --radius-md:   14px;
+    --radius-sm:   10px;
+  }
+
+  body {
+    font-family: 'DM Sans', sans-serif;
+    background: var(--green-bg);
+    color: var(--text-dark);
+    min-height: 100vh;
+    max-width: 430px;
+    margin: 0 auto;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  /* ── Shell ── */
+  .app-shell {
+    display: flex;
+    flex-direction: column;
+    min-height: 100vh;
+    position: relative;
+  }
+
+  /* ── Top Header ── */
+  .top-header {
+    background: var(--green);
+    padding: 52px 22px 28px;
+    position: relative;
+    overflow: hidden;
+  }
+  .top-header::after {
+    content: '';
+    position: absolute;
+    bottom: -30px; left: 0; right: 0;
+    height: 60px;
+    background: var(--green-bg);
+    border-radius: 50% 50% 0 0 / 100% 100% 0 0;
+  }
+  .header-greeting {
+    font-family: 'Fraunces', serif;
+    font-size: 13px;
+    color: var(--green-light);
+    letter-spacing: 1px;
+    text-transform: uppercase;
+    margin-bottom: 4px;
+  }
+  .header-name {
+    font-family: 'Fraunces', serif;
+    font-size: 26px;
+    font-weight: 600;
+    color: var(--white);
+  }
+
+  /* ── Balance Card ── */
+  .balance-card {
+    background: var(--white);
+    border-radius: var(--radius-lg);
+    padding: 24px;
+    margin: 0 16px;
+    position: relative;
+    z-index: 10;
+    box-shadow: var(--card-shadow);
+    margin-top: -8px;
+  }
+  .balance-label {
+    font-size: 12px;
+    font-weight: 500;
+    letter-spacing: 1.2px;
+    text-transform: uppercase;
+    color: var(--text-light);
+    margin-bottom: 6px;
+  }
+  .balance-amount {
+    font-family: 'Fraunces', serif;
+    font-size: 48px;
+    font-weight: 700;
+    color: var(--green);
+    line-height: 1;
+  }
+  .balance-amount .currency {
+    font-size: 28px;
+    vertical-align: top;
+    padding-top: 8px;
+    display: inline-block;
+  }
+  .balance-sub {
+    font-size: 12px;
+    color: var(--text-light);
+    margin-top: 6px;
+  }
+  .balance-badge {
+    position: absolute;
+    top: 20px; right: 20px;
+    background: var(--green-pale);
+    color: var(--green);
+    font-size: 11px;
+    font-weight: 600;
+    padding: 4px 10px;
+    border-radius: 20px;
+    letter-spacing: 0.5px;
+  }
+
+  /* ── Nav Tabs ── */
+  .nav-tabs {
+    display: flex;
+    background: var(--white);
+    border-radius: var(--radius-md);
+    margin: 18px 16px 0;
+    padding: 4px;
+    box-shadow: var(--card-shadow);
+    gap: 2px;
+  }
+  .nav-tab {
+    flex: 1;
+    padding: 9px 4px;
+    border: none;
+    background: transparent;
+    border-radius: var(--radius-sm);
+    font-family: 'DM Sans', sans-serif;
+    font-size: 11.5px;
+    font-weight: 500;
+    color: var(--text-light);
+    cursor: pointer;
+    transition: all 0.2s;
+    white-space: nowrap;
+  }
+  .nav-tab.active {
+    background: var(--green);
+    color: var(--white);
+    font-weight: 600;
+  }
+
+  /* ── Content Area ── */
+  .content {
+    padding: 18px 16px 100px;
+    flex: 1;
+  }
+
+  /* ── Section Title ── */
+  .section-title {
+    font-family: 'Fraunces', serif;
+    font-size: 19px;
+    font-weight: 600;
+    color: var(--text-dark);
+    margin-bottom: 14px;
+  }
+
+  /* ── Card ── */
+  .card {
+    background: var(--white);
+    border-radius: var(--radius-lg);
+    box-shadow: var(--card-shadow);
+    overflow: hidden;
+  }
+
+  /* ── Transaction Items ── */
+  .txn-list { display: flex; flex-direction: column; }
+  .txn-item {
+    display: flex;
+    align-items: center;
+    padding: 14px 18px;
+    border-bottom: 1px solid #f0f7f3;
+    gap: 14px;
+    transition: background 0.15s;
+  }
+  .txn-item:last-child { border-bottom: none; }
+  .txn-icon {
+    width: 40px; height: 40px;
+    border-radius: 50%;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 17px;
+    flex-shrink: 0;
+  }
+  .txn-icon.credit { background: #e9f7ef; }
+  .txn-icon.debit  { background: #fde8e8; }
+  .txn-info { flex: 1; min-width: 0; }
+  .txn-reason {
+    font-size: 13.5px;
+    font-weight: 500;
+    color: var(--text-dark);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .txn-date { font-size: 11px; color: var(--text-light); margin-top: 2px; }
+  .txn-amount {
+    font-family: 'Fraunces', serif;
+    font-size: 16px;
+    font-weight: 600;
+    flex-shrink: 0;
+  }
+  .txn-amount.credit { color: #27ae60; }
+  .txn-amount.debit  { color: #e74c3c; }
+
+  /* ── Referral Card ── */
+  .referral-card {
+    background: linear-gradient(135deg, var(--green) 0%, var(--green-mid) 100%);
+    border-radius: var(--radius-lg);
+    padding: 24px;
+    color: var(--white);
+    box-shadow: 0 4px 20px rgba(45,106,79,0.3);
+    position: relative;
+    overflow: hidden;
+  }
+  .referral-card::before {
+    content: '🌿';
+    position: absolute;
+    right: -10px; top: -10px;
+    font-size: 80px;
+    opacity: 0.12;
+    transform: rotate(20deg);
+  }
+  .referral-title {
+    font-size: 12px;
+    letter-spacing: 1.2px;
+    text-transform: uppercase;
+    opacity: 0.7;
+    margin-bottom: 6px;
+  }
+  .referral-headline {
+    font-family: 'Fraunces', serif;
+    font-size: 20px;
+    font-weight: 600;
+    margin-bottom: 4px;
+  }
+  .referral-sub {
+    font-size: 12.5px;
+    opacity: 0.75;
+    margin-bottom: 20px;
+    line-height: 1.5;
+  }
+  .referral-code-box {
+    background: rgba(255,255,255,0.15);
+    border: 1.5px dashed rgba(255,255,255,0.4);
+    border-radius: var(--radius-sm);
+    padding: 12px 16px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 14px;
+  }
+  .referral-code {
+    font-family: 'Fraunces', serif;
+    font-size: 24px;
+    font-weight: 700;
+    letter-spacing: 3px;
+  }
+  .copy-btn {
+    background: rgba(255,255,255,0.2);
+    border: none;
+    color: var(--white);
+    padding: 6px 14px;
+    border-radius: 20px;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background 0.2s;
+    font-family: 'DM Sans', sans-serif;
+  }
+  .copy-btn:active { background: rgba(255,255,255,0.35); }
+  .share-btn {
+    width: 100%;
+    background: var(--white);
+    color: var(--green);
+    border: none;
+    padding: 13px;
+    border-radius: var(--radius-sm);
+    font-family: 'DM Sans', sans-serif;
+    font-size: 14px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: opacity 0.2s;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+  }
+  .share-btn:active { opacity: 0.85; }
+
+  /* ── Stats Row ── */
+  .stats-row {
+    display: flex;
+    gap: 10px;
+    margin-top: 18px;
+  }
+  .stat-card {
+    flex: 1;
+    background: var(--white);
+    border-radius: var(--radius-md);
+    padding: 14px 12px;
+    box-shadow: var(--card-shadow);
+    text-align: center;
+  }
+  .stat-value {
+    font-family: 'Fraunces', serif;
+    font-size: 22px;
+    font-weight: 700;
+    color: var(--green);
+  }
+  .stat-label {
+    font-size: 11px;
+    color: var(--text-light);
+    margin-top: 2px;
+  }
+
+  /* ── Checkout ── */
+  .checkout-card {
+    background: var(--white);
+    border-radius: var(--radius-lg);
+    padding: 20px;
+    box-shadow: var(--card-shadow);
+    margin-bottom: 14px;
+  }
+  .input-group { margin-bottom: 14px; }
+  .input-label {
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--text-mid);
+    margin-bottom: 6px;
+    letter-spacing: 0.3px;
+  }
+  .input-field {
+    width: 100%;
+    background: var(--green-bg);
+    border: 1.5px solid var(--green-pale);
+    border-radius: var(--radius-sm);
+    padding: 12px 14px;
+    font-family: 'DM Sans', sans-serif;
+    font-size: 16px;
+    color: var(--text-dark);
+    outline: none;
+    transition: border-color 0.2s;
+  }
+  .input-field:focus { border-color: var(--green-light); }
+  .wallet-toggle-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 14px 0;
+    border-top: 1px solid #f0f7f3;
+    border-bottom: 1px solid #f0f7f3;
+    margin-bottom: 14px;
+  }
+  .toggle-label {
+    font-size: 13.5px;
+    font-weight: 500;
+    color: var(--text-dark);
+  }
+  .toggle-sub { font-size: 11px; color: var(--text-light); margin-top: 2px; }
+  .toggle-switch {
+    width: 46px; height: 26px;
+    background: #ddd;
+    border-radius: 13px;
+    position: relative;
+    cursor: pointer;
+    transition: background 0.25s;
+    border: none;
+    flex-shrink: 0;
+  }
+  .toggle-switch.on { background: var(--green); }
+  .toggle-switch::after {
+    content: '';
+    width: 20px; height: 20px;
+    background: var(--white);
+    border-radius: 50%;
+    position: absolute;
+    top: 3px; left: 3px;
+    transition: transform 0.25s;
+    box-shadow: 0 1px 4px rgba(0,0,0,0.2);
+  }
+  .toggle-switch.on::after { transform: translateX(20px); }
+
+  .breakdown-row {
+    display: flex;
+    justify-content: space-between;
+    font-size: 13px;
+    color: var(--text-mid);
+    margin-bottom: 8px;
+  }
+  .breakdown-row.total {
+    font-size: 16px;
+    font-weight: 700;
+    color: var(--text-dark);
+    padding-top: 10px;
+    border-top: 1px solid #f0f7f3;
+    margin-top: 4px;
+  }
+  .breakdown-row .deduction { color: #27ae60; font-weight: 600; }
+
+  .pay-btn {
+    width: 100%;
+    background: var(--green);
+    color: var(--white);
+    border: none;
+    padding: 16px;
+    border-radius: var(--radius-sm);
+    font-family: 'DM Sans', sans-serif;
+    font-size: 15px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: opacity 0.2s, transform 0.15s;
+    margin-top: 4px;
+    letter-spacing: 0.3px;
+  }
+  .pay-btn:active { opacity: 0.88; transform: scale(0.99); }
+  .pay-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+
+  /* ── Toast ── */
+  .toast {
+    position: fixed;
+    bottom: 90px; left: 50%;
+    transform: translateX(-50%) translateY(20px);
+    background: var(--text-dark);
+    color: var(--white);
+    padding: 11px 20px;
+    border-radius: 30px;
+    font-size: 13px;
+    font-weight: 500;
+    white-space: nowrap;
+    opacity: 0;
+    transition: opacity 0.3s, transform 0.3s;
+    pointer-events: none;
+    z-index: 1000;
+  }
+  .toast.visible {
+    opacity: 1;
+    transform: translateX(-50%) translateY(0);
+  }
+
+  /* ── Loading / Error ── */
+  .loader {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    padding: 48px 0;
+    gap: 12px;
+  }
+  .spinner {
+    width: 36px; height: 36px;
+    border: 3px solid var(--green-pale);
+    border-top-color: var(--green);
+    border-radius: 50%;
+    animation: spin 0.8s linear infinite;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .loader-text { font-size: 13px; color: var(--text-light); }
+
+  .error-box {
+    background: #fde8e8;
+    color: #c0392b;
+    border-radius: var(--radius-sm);
+    padding: 12px 16px;
+    font-size: 13px;
+    text-align: center;
+    margin: 8px 0;
+  }
+
+  /* ── Empty ── */
+  .empty-state {
+    text-align: center;
+    padding: 40px 20px;
+    color: var(--text-light);
+    font-size: 14px;
+  }
+  .empty-emoji { font-size: 36px; margin-bottom: 10px; }
+
+  /* ── Bottom Nav ── */
+  .bottom-nav {
+    position: fixed;
+    bottom: 0; left: 50%;
+    transform: translateX(-50%);
+    width: 100%;
+    max-width: 430px;
+    background: var(--white);
+    border-top: 1px solid #e8f4ed;
+    display: flex;
+    z-index: 100;
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+  .bnav-item {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    padding: 10px 0 8px;
+    border: none;
+    background: transparent;
+    cursor: pointer;
+    gap: 3px;
+    color: var(--text-light);
+    font-family: 'DM Sans', sans-serif;
+    font-size: 10px;
+    font-weight: 500;
+    transition: color 0.2s;
+  }
+  .bnav-item.active { color: var(--green); font-weight: 600; }
+  .bnav-icon { font-size: 20px; }
+
+  /* ── Animations ── */
+  @keyframes fadeUp {
+    from { opacity: 0; transform: translateY(12px); }
+    to   { opacity: 1; transform: translateY(0); }
+  }
+  .fade-up { animation: fadeUp 0.35s ease both; }
+  .fade-up-2 { animation: fadeUp 0.35s 0.08s ease both; }
+  .fade-up-3 { animation: fadeUp 0.35s 0.16s ease both; }
+`;
+
+// ─── Helpers ──────────────────────────────────────────────────────────────────
+function formatDate(d) {
+  return new Date(d).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
+}
+function formatCurrency(n) {
+  return "₹" + Number(n).toFixed(0);
+}
+
+// ─── Sub-components ───────────────────────────────────────────────────────────
+
+function Loader() {
+  return (
+    <div className="loader">
+      <div className="spinner" />
+      <span className="loader-text">Loading…</span>
+    </div>
+  );
+}
+
+function ErrorBox({ msg }) {
+  return <div className="error-box">⚠ {msg}</div>;
+}
+
+function TransactionItem({ txn }) {
+  return (
+    <div className="txn-item">
+      <div className={`txn-icon ${txn.type}`}>
+        {txn.type === "credit" ? "⬆" : "⬇"}
+      </div>
+      <div className="txn-info">
+        <div className="txn-reason">{txn.reason}</div>
+        <div className="txn-date">{formatDate(txn.date)}</div>
+      </div>
+      <div className={`txn-amount ${txn.type}`}>
+        {txn.type === "credit" ? "+" : "−"}{formatCurrency(txn.amount)}
+      </div>
+    </div>
+  );
+}
+
+// ─── Pages ────────────────────────────────────────────────────────────────────
+
+function DashboardPage({ balance, transactions, loading, error }) {
+  const recent = transactions.slice(0, 4);
+  const totalCredit = transactions.filter(t => t.type === "credit").reduce((s, t) => s + t.amount, 0);
+  const totalDebit  = transactions.filter(t => t.type === "debit").reduce((s, t) => s + t.amount, 0);
+
+  return (
+    <div className="content">
+      {loading ? <Loader /> : error ? <ErrorBox msg={error} /> : (
+        <>
+          {/* Stats */}
+          <div className="stats-row fade-up">
+            <div className="stat-card">
+              <div className="stat-value">+{formatCurrency(totalCredit)}</div>
+              <div className="stat-label">Total Earned</div>
+            </div>
+            <div className="stat-card">
+              <div className="stat-value">{formatCurrency(totalDebit)}</div>
+              <div className="stat-label">Total Used</div>
+            </div>
+            <div className="stat-card">
+              <div className="stat-value">{transactions.length}</div>
+              <div className="stat-label">Transactions</div>
+            </div>
+          </div>
+
+          {/* Recent Transactions */}
+          <div style={{ marginTop: 22 }}>
+            <div className="section-title fade-up-2">Recent Activity</div>
+            <div className="card fade-up-3">
+              {recent.length === 0 ? (
+                <div className="empty-state">
+                  <div className="empty-emoji">🌿</div>
+                  No transactions yet
+                </div>
+              ) : (
+                <div className="txn-list">
+                  {recent.map((t) => <TransactionItem key={t.id} txn={t} />)}
+                </div>
+              )}
+            </div>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+function ReferralPage({ referralCode, showToast }) {
+  const handleCopy = () => {
+    navigator.clipboard.writeText(referralCode).then(() => showToast("✅ Referral code copied!"));
+  };
+  const handleShare = () => {
+    if (navigator.share) {
+      navigator.share({
+        title: "BhajiiPala — Fresh Veggies Delivered",
+        text: `Use my referral code ${referralCode} and get ₹30 off your first order! 🌿`,
+        url: "https://bhajiipala.myshopify.com",
+      });
+    } else {
+      handleCopy();
+    }
+  };
+
+  return (
+    <div className="content">
+      <div className="section-title fade-up">Refer & Earn</div>
+
+      <div className="referral-card fade-up-2">
+        <div className="referral-title">Your Referral Code</div>
+        <div className="referral-headline">Earn ₹50 per friend!</div>
+        <div className="referral-sub">
+          Share your code. When a friend places their first order,
+          you both get wallet credits. 🎉
+        </div>
+        <div className="referral-code-box">
+          <span className="referral-code">{referralCode}</span>
+          <button className="copy-btn" onClick={handleCopy}>Copy</button>
+        </div>
+        <button className="share-btn" onClick={handleShare}>
+          <span>📤</span> Share with Friends
+        </button>
+      </div>
+
+      {/* How it works */}
+      <div style={{ marginTop: 18 }}>
+        <div className="section-title fade-up-3">How it works</div>
+        <div className="card fade-up-3">
+          {[
+            ["1", "Share your code with a friend"],
+            ["2", "Friend places their first order"],
+            ["3", "You earn ₹50, they get ₹30 off!"],
+          ].map(([num, text]) => (
+            <div key={num} className="txn-item">
+              <div className="txn-icon credit" style={{ fontFamily: "Fraunces, serif", fontWeight: 700, fontSize: 16 }}>
+                {num}
+              </div>
+              <div className="txn-info">
+                <div className="txn-reason">{text}</div>
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function CheckoutPage({ balance, showToast }) {
+  const [orderTotal, setOrderTotal] = useState("");
+  const [useWallet, setUseWallet] = useState(true);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+  const [result, setResult] = useState(null);
+
+  const total = parseFloat(orderTotal) || 0;
+  const maxWallet = Math.min(balance, 20, total);
+  const walletUsed = useWallet ? maxWallet : 0;
+  const finalAmount = total - walletUsed;
+
+  const handleApply = async () => {
+    setError("");
+    setResult(null);
+    if (!orderTotal || total <= 0) {
+      setError("Please enter a valid order amount.");
+      return;
+    }
+    setLoading(true);
+    try {
+      const res = await apiApplyWallet(total, walletUsed);
+      setResult(res);
+      showToast(`✅ Wallet applied! You save ${formatCurrency(res.walletUsed)}`);
+    } catch (e) {
+      setError(e.message || "Something went wrong.");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <div className="content">
+      <div className="section-title fade-up">Checkout</div>
+
+      <div className="checkout-card fade-up-2">
+        <div className="input-group">
+          <div className="input-label">ORDER TOTAL (₹)</div>
+          <input
+            className="input-field"
+            type="number"
+            inputMode="numeric"
+            placeholder="e.g. 150"
+            value={orderTotal}
+            onChange={(e) => { setOrderTotal(e.target.value); setResult(null); }}
+          />
+        </div>
+
+        <div className="wallet-toggle-row">
+          <div>
+            <div className="toggle-label">🌿 Use Wallet Balance</div>
+            <div className="toggle-sub">
+              Available: {formatCurrency(balance)} · Max per order: ₹20
+            </div>
+          </div>
+          <button
+            className={`toggle-switch ${useWallet ? "on" : ""}`}
+            onClick={() => { setUseWallet(!useWallet); setResult(null); }}
+          />
+        </div>
+
+        {/* Breakdown */}
+        <div>
+          <div className="breakdown-row">
+            <span>Order Total</span>
+            <span>{total > 0 ? formatCurrency(total) : "—"}</span>
+          </div>
+          <div className="breakdown-row">
+            <span>Wallet Discount</span>
+            <span className="deduction">
+              {useWallet && total > 0 ? `−${formatCurrency(walletUsed)}` : "−₹0"}
+            </span>
+          </div>
+          <div className="breakdown-row total">
+            <span>You Pay</span>
+            <span>{total > 0 ? formatCurrency(finalAmount) : "—"}</span>
+          </div>
+        </div>
+
+        {error && <ErrorBox msg={error} />}
+
+        {result && (
+          <div style={{
+            background: "#e9f7ef", borderRadius: 10,
+            padding: "12px 14px", marginTop: 10,
+            fontSize: 13, color: "#27ae60", fontWeight: 500
+          }}>
+            ✅ Wallet applied! Saved {formatCurrency(result.walletUsed)} · Pay {formatCurrency(result.finalAmount)}
+          </div>
+        )}
+
+        <button className="pay-btn" onClick={handleApply} disabled={loading}>
+          {loading ? "Applying…" : `Apply & Pay ${total > 0 ? formatCurrency(finalAmount) : ""}`}
+        </button>
+      </div>
+
+      <div className="card fade-up-3" style={{ padding: "14px 18px" }}>
+        <div style={{ fontSize: 12, color: "var(--text-light)", lineHeight: 1.6 }}>
+          💡 <strong>Wallet Rules:</strong> Max ₹20 wallet credit per order.
+          Balance rolls over and never expires. Earned via referrals &amp; cashback.
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function HistoryPage({ transactions, loading, error }) {
+  return (
+    <div className="content">
+      <div className="section-title fade-up">All Transactions</div>
+      {loading ? <Loader /> : error ? <ErrorBox msg={error} /> : (
+        <div className="card fade-up-2">
+          {transactions.length === 0 ? (
+            <div className="empty-state">
+              <div className="empty-emoji">📭</div>
+              No transactions yet
+            </div>
+          ) : (
+            <div className="txn-list">
+              {transactions.map((t) => <TransactionItem key={t.id} txn={t} />)}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ─── Main App ─────────────────────────────────────────────────────────────────
+export default function WalletApp() {
+  const [tab, setTab] = useState("home");
+  const [balance, setBalance] = useState(0);
+  const [referralCode, setReferralCode] = useState("—");
+  const [userName, setUserName] = useState("User");
+  const [transactions, setTransactions] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [toast, setToast] = useState({ msg: "", visible: false });
+
+  const showToast = useCallback((msg) => {
+    setToast({ msg, visible: true });
+    setTimeout(() => setToast((t) => ({ ...t, visible: false })), 2500);
+  }, []);
+
+  useEffect(() => {
+    setLoading(true);
+    Promise.all([apiFetchBalance(), apiFetchTransactions()])
+      .then(([wallet, txns]) => {
+        setBalance(wallet.balance);
+        setReferralCode(wallet.referralCode);
+        setUserName(wallet.name);
+        setTransactions(txns);
+      })
+      .catch(() => setError("Failed to load wallet data. Please try again."))
+      .finally(() => setLoading(false));
+  }, []);
+
+  const TABS = [
+    { id: "home",     icon: "🏠", label: "Home" },
+    { id: "referral", icon: "🎁", label: "Refer" },
+    { id: "checkout", icon: "🛒", label: "Checkout" },
+    { id: "history",  icon: "📋", label: "History" },
+  ];
+
+  return (
+    <>
+      <style>{styles}</style>
+      <div className="app-shell">
+
+        {/* Header */}
+        <div className="top-header">
+          <div className="header-greeting">Good day</div>
+          <div className="header-name">{userName} 👋</div>
+        </div>
+
+        {/* Balance Card */}
+        <div className="balance-card">
+          <div className="balance-label">Wallet Balance</div>
+          <div className="balance-amount">
+            <span className="currency">₹</span>
+            {loading ? "—" : balance}
+          </div>
+          <div className="balance-sub">Available to use at checkout</div>
+          <div className="balance-badge">🌿 Active</div>
+        </div>
+
+        {/* Nav Tabs */}
+        <div className="nav-tabs">
+          {TABS.map((t) => (
+            <button
+              key={t.id}
+              className={`nav-tab ${tab === t.id ? "active" : ""}`}
+              onClick={() => setTab(t.id)}
+            >
+              {t.icon} {t.label}
+            </button>
+          ))}
+        </div>
+
+        {/* Page Content */}
+        {tab === "home"     && <DashboardPage balance={balance} transactions={transactions} loading={loading} error={error} />}
+        {tab === "referral" && <ReferralPage referralCode={referralCode} showToast={showToast} />}
+        {tab === "checkout" && <CheckoutPage balance={balance} showToast={showToast} />}
+        {tab === "history"  && <HistoryPage transactions={transactions} loading={loading} error={error} />}
+
+        {/* Bottom Nav */}
+        <nav className="bottom-nav">
+          {TABS.map((t) => (
+            <button
+              key={t.id}
+              className={`bnav-item ${tab === t.id ? "active" : ""}`}
+              onClick={() => setTab(t.id)}
+            >
+              <span className="bnav-icon">{t.icon}</span>
+              {t.label}
+            </button>
+          ))}
+        </nav>
+
+        {/* Toast */}
+        <div className={`toast ${toast.visible ? "visible" : ""}`}>{toast.msg}</div>
+      </div>
+    </>
+  );
+}
